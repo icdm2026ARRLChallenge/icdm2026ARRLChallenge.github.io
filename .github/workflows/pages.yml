@@ -11,30 +11,36 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    outputs:
-      changed: ${{ steps.sync.outputs.changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: unzip -q website/source.zip -d website
-      - name: Verify and synchronize signed public scores
-        id: sync
-        env:
-          FORCE_BUILD: ${{ github.event_name != 'schedule' && '--force' || '' }}
-        run: python website/scripts/sync_results.py --url http://175.27.161.104/results --current-url https://icdm2026arrlchallenge.github.io/results/current.json $FORCE_BUILD >> "$GITHUB_OUTPUT"
-      - if: steps.sync.outputs.changed == 'true'
-        run: python website/scripts/build_results.py && python website/scripts/package_public.py
-      - if: steps.sync.outputs.changed == 'true'
-        uses: actions/upload-pages-artifact@v3
+      - name: Build static competition archive
+        run: |
+          python website/scripts/build_results.py
+          python website/scripts/package_public.py
+          python - <<'PYTHON'
+          from pathlib import Path
+          import re
+          for page in Path("website/_site").rglob("*.html"):
+              html = page.read_text()
+              html = re.sub(r'<a [^>]*href="https://175\.27\.161\.104/[^"]*"[^>]*>.*?</a>', '<strong>Registration and submissions are closed.</strong>', html)
+              html = html.replace("Registration Form</a>", "Registration status</a>")
+              html = html.replace("Register your team in the competition portal, then submit separately to either or both tasks.", "The 2026 competition has ended.")
+              html = re.sub(r'Final results (?:are under review and )?will be sent to each team[^<]*\.', 'For results, please check your registered email or contact the organizers.', html)
+              if "175.27.161.104" in html:
+                  raise ValueError(f"Obsolete portal link in {page}")
+              page.write_text(html)
+          PYTHON
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: website/_site
   deploy:
     needs: build
-    if: needs.build.outputs.changed == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -44,4 +50,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
